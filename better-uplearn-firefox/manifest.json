@@ -1,0 +1,26 @@
+{
+    "manifest_version": 3,
+    "name": "Better UpLearn SEBak",
+    "version": "1.6",
+    "browser_specific_settings": {
+        "gecko": {
+            "id": "better-uplearn@sebak",
+            "data_collection_permissions": {
+                "required": ["none"]
+            }
+        }
+    },
+    "content_scripts": [
+        {
+            "matches": ["https://web.uplearn.co.uk/*"],
+            "js": ["block-fullscreen.js"],
+            "world": "MAIN",
+            "run_at": "document_start"
+        },
+        {
+            "matches": ["https://web.uplearn.co.uk/*"],
+            "js": ["content.js"],
+            "run_at": "document_idle"
+        }
+    ]
+}
