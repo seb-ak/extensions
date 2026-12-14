@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "Better UpLearn SEBak",
-    "version": "1.7",
+    "version": "1.8",
     "browser_specific_settings": {
         "gecko": {
             "id": "better-uplearn@sebak",
@@ -21,6 +21,12 @@
             "matches": ["https://web.uplearn.co.uk/*"],
             "js": ["content.js"],
             "run_at": "document_idle"
+        },
+        {
+            "matches": ["https://www.desmos.com/*"],
+            "js": ["desmos.js"],
+            "all_frames": true,
+            "run_at": "document_start"
         }
     ]
 }
