@@ -681,10 +681,6 @@ document.addEventListener("click", (e) => {
     else setCalc(!calc.classList.contains("open"));
 }, true);
 
-const GEAR_SVG_INNER =
-    '<circle cx="12" cy="12" r="3"></circle>' +
-    '<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>';
-
 
 function schedulePatch() {
     if (scheduled) return;
@@ -714,20 +710,7 @@ function patch() {
                 const label = b.querySelector("span");
                 if (label) label.textContent = "Settings";
                 const oldSvg = b.querySelector("svg");
-                if (oldSvg) {
-                    const gear = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-                    gear.setAttribute("class", oldSvg.getAttribute("class") || "");
-                    gear.setAttribute("viewBox", "0 0 24 24");
-                    gear.setAttribute("width", oldSvg.getAttribute("width") || "20");
-                    gear.setAttribute("height", oldSvg.getAttribute("height") || "20");
-                    gear.setAttribute("fill", "none");
-                    gear.setAttribute("stroke", "currentColor");
-                    gear.setAttribute("stroke-width", "2");
-                    gear.setAttribute("stroke-linecap", "round");
-                    gear.setAttribute("stroke-linejoin", "round");
-                    gear.innerHTML = GEAR_SVG_INNER;
-                    oldSvg.replaceWith(gear);
-                }
+                if (oldSvg) oldSvg.remove();
                 b.style.marginLeft = "0.5rem";
                 tools.appendChild(b);
             }
