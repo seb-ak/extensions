@@ -46,11 +46,6 @@ style.textContent = `
     margin-bottom: 0.5rem;
   }
 
-  /* page scroll is frozen while the pointer is over a panel */
-  html.better-uplearn-lock,
-  html.better-uplearn-lock body { overflow: hidden !important; }
-  html.better-uplearn-lock.better-uplearn-gutter { scrollbar-gutter: stable; }
-
   #persistent-eq {
     position: fixed;
     left: 0;
@@ -64,12 +59,15 @@ style.textContent = `
     z-index: 1000;
     overflow: hidden !important;
     overscroll-behavior: contain;
+    touch-action: none;
   }
   #persistent-eq.open { display: flex; }
   #persistent-eq iframe {
     flex: 1;
     width: 100%;
     border: 0;
+    overscroll-behavior: contain;
+    touch-action: none;
   }
   /* only PDFs have a viewer toolbar to push out of view */
   #persistent-eq.is-pdf iframe {
@@ -96,9 +94,16 @@ style.textContent = `
     background: #1b1b1b;
     z-index: 1000;
     overscroll-behavior: contain;
+    touch-action: none;
   }
   #persistent-calc.open { display: flex; }
-  #persistent-calc iframe { flex: 1; width: 100%; border: 0; }
+  #persistent-calc iframe {
+    flex: 1;
+    width: 100%;
+    border: 0;
+    overscroll-behavior: contain;
+    touch-action: none;
+  }
   #calc-close, #eq-close {
     display: none;
     align-self: flex-end;
@@ -335,61 +340,6 @@ function eqSrc(url) {
 }
 
 
-// ---------- scroll control ----------
-// 1. while the pointer is over a panel the page behind it can't scroll
-// 2. focusing something inside a panel can make the browser scroll the page; undo that
-
-// const root = document.documentElement;
-// let hoverPin = null;
-// let holdPin = null;
-// let holdTimer;
-// let settleTimer;
-// let stable = { x: window.scrollX, y: window.scrollY };
-
-// window.addEventListener("scroll", () => {
-//     const pin = holdPin || hoverPin;
-//     if (pin) {
-//         if (window.scrollX !== pin.x || window.scrollY !== pin.y) {
-//             window.scrollTo({ left: pin.x, top: pin.y, behavior: "instant" });
-//         }
-//         return;
-//     }
-//     // remember the last position the page settled at, before any focus jump
-//     clearTimeout(settleTimer);
-//     settleTimer = setTimeout(() => {
-//         stable = { x: window.scrollX, y: window.scrollY };
-//     }, 120);
-// }, { passive: true });
-
-// function holdScroll(ms = 600) {
-//     holdPin = hoverPin || { x: stable.x, y: stable.y };
-//     window.scrollTo({ left: holdPin.x, top: holdPin.y, behavior: "instant" });
-//     clearTimeout(holdTimer);
-//     holdTimer = setTimeout(() => { holdPin = null; }, ms);
-// }
-
-// function updateHover() {
-//     const over = [calc, eq].some(
-//         (p) => p.classList.contains("open") && p.matches(":hover")
-//     );
-//     if (over && !hoverPin) {
-//         hoverPin = { x: window.scrollX, y: window.scrollY };
-//         root.classList.toggle(
-//             "better-uplearn-gutter",
-//             window.innerWidth > root.clientWidth
-//         );
-//         root.classList.add("better-uplearn-lock");
-//     } else if (!over && hoverPin) {
-//         hoverPin = null;
-//         root.classList.remove("better-uplearn-lock", "better-uplearn-gutter");
-//     }
-// }
-
-// // clicking into an iframe (button, text box) moves focus out of this window
-// window.addEventListener("blur", () => {
-//     const a = document.activeElement;
-//     if (a && (calc.contains(a) || eq.contains(a))) holdScroll();
-// });
 
 
 // ---------- panels ----------
@@ -404,11 +354,104 @@ eq.id = "persistent-eq";
 eq.innerHTML = '<button id="eq-close" type="button" style="z-index:1001;">✕ Close</button>';
 document.body.appendChild(eq);
 
-// [calc, eq].forEach((p) => {
-//     p.addEventListener("mouseenter", () => setTimeout(updateHover, 0));
-//     p.addEventListener("mouseleave", () => setTimeout(updateHover, 0));
-//     p.addEventListener("focusin", () => holdScroll());
-// });
+function stopPanelTouchScroll(e) {
+    e.preventDefault();
+}
+
+function guardPanelTouchScroll(panel) {
+    panel.addEventListener("touchmove", stopPanelTouchScroll, {
+        capture: true,
+        passive: false,
+    });
+    const iframe = panel.querySelector("iframe");
+    if (iframe) {
+        iframe.addEventListener("touchmove", stopPanelTouchScroll, {
+            capture: true,
+            passive: false,
+        });
+    }
+}
+
+guardPanelTouchScroll(calc);
+guardPanelTouchScroll(eq);
+
+let lastDetectedTouchStart = null;
+let pageTouchScrollAllowed = false;
+let scrollAllowTimer = null;
+let lastAllowedPageScroll = {
+    x: window.scrollX,
+    y: window.scrollY,
+};
+
+function restoreLastAllowedPageScroll() {
+    if (window.scrollX === lastAllowedPageScroll.x &&
+        window.scrollY === lastAllowedPageScroll.y) return;
+    window.scrollTo(lastAllowedPageScroll.x, lastAllowedPageScroll.y);
+}
+
+function detectTouchStart(e) {
+    if (e.pointerType && e.pointerType !== "touch") return;
+    const target = e.target;
+    const source = calc.contains(target)
+        ? "calculator"
+        : eq.contains(target)
+            ? "equation sheet"
+            : "main page";
+    const now = performance.now();
+    if (lastDetectedTouchStart &&
+        lastDetectedTouchStart.source === source &&
+        now - lastDetectedTouchStart.time < 50) return;
+    lastDetectedTouchStart = { source, time: now };
+    pageTouchScrollAllowed = source === "main page";
+    if (pageTouchScrollAllowed) {
+        lastAllowedPageScroll = { x: window.scrollX, y: window.scrollY };
+    }
+    console.info("[Better UpLearn] touch started on", source, target);
+}
+
+function expirePageTouchScroll() {
+    clearTimeout(scrollAllowTimer);
+    scrollAllowTimer = setTimeout(() => {
+        pageTouchScrollAllowed = false;
+    }, 250);
+}
+
+window.addEventListener("pointerdown", detectTouchStart, {
+    capture: true,
+    passive: true,
+});
+window.addEventListener("touchstart", detectTouchStart, {
+    capture: true,
+    passive: true,
+});
+window.addEventListener("touchend", () => {
+    if (pageTouchScrollAllowed) expirePageTouchScroll();
+}, { capture: true, passive: true });
+window.addEventListener("touchcancel", () => {
+    if (pageTouchScrollAllowed) expirePageTouchScroll();
+}, { capture: true, passive: true });
+window.addEventListener("wheel", () => {
+    pageTouchScrollAllowed = true;
+    lastAllowedPageScroll = { x: window.scrollX, y: window.scrollY };
+    requestAnimationFrame(() => {
+        pageTouchScrollAllowed = false;
+    });
+}, { capture: true, passive: true });
+
+window.addEventListener("scroll", () => {
+    if (pageTouchScrollAllowed) {
+        lastAllowedPageScroll = { x: window.scrollX, y: window.scrollY };
+        expirePageTouchScroll();
+    } else {
+        restoreLastAllowedPageScroll();
+    }
+}, { passive: true });
+
+function preservePageScroll() {
+    const position = { x: window.scrollX, y: window.scrollY };
+    requestAnimationFrame(() => window.scrollTo(position.x, position.y));
+}
+
 
 function releaseEq() {
     const f = eq.querySelector("iframe");
@@ -439,28 +482,28 @@ applyEq();
 applyPanelHeights();
 
 function setCalc(open) {
-    // if (open) holdScroll();
+    if (open) preservePageScroll();
     if (open && !calc.querySelector("iframe")) {
         const f = document.createElement("iframe");
         f.src = "https://www.desmos.com/scientific";
         f.title = "Scientific Calculator";
         calc.appendChild(f);
+        guardPanelTouchScroll(calc);
     }
     calc.classList.toggle("open", open);
     document.body.classList.toggle("calc-open", open);
-    // updateHover();
 }
 function setEq(open) {
-    // if (open) holdScroll();
+    if (open) preservePageScroll();
     if (open && !eq.querySelector("iframe")) {
         const f = document.createElement("iframe");
         f.src = eqSrc(getEqUrl());
         f.title = "Equation sheet";
         eq.appendChild(f);
+        guardPanelTouchScroll(eq);
     }
     eq.classList.toggle("open", open);
     document.body.classList.toggle("eq-open", open);
-    // updateHover();
 }
 
 
