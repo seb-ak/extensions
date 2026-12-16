@@ -7,13 +7,14 @@ const CALC_HEIGHT_KEY = "better-uplearn-calculator-height";
 const CALC_BOTTOM_MARGIN_KEY = "better-uplearn-calculator-bottom-margin";
 const EQ_HEIGHT_KEY = "better-uplearn-equation-sheet-height";
 const EQ_HEIGHT_CALC_OPEN_KEY = "better-uplearn-equation-sheet-height-calc-open";
-const DEFAULT_TOOLBAR = 64;
+const THREE_FINGER_RESIZE_KEY = "better-uplearn-three-finger-resize";
+const DEFAULT_TOOLBAR = 58;
 const MAX_TOOLBAR = 300;
-const DEFAULT_CALC_HEIGHT = 380;
+const DEFAULT_CALC_HEIGHT = 266;
 const DEFAULT_CALC_BOTTOM_MARGIN = 0;
 const MAX_CALC_BOTTOM_MARGIN = 1000;
 const DEFAULT_EQ_HEIGHT = 480;
-const DEFAULT_EQ_HEIGHT_CALC_OPEN = 100;
+const DEFAULT_EQ_HEIGHT_CALC_OPEN = 40;
 const MIN_PANEL_HEIGHT = 266;
 const MAX_PANEL_HEIGHT = 1000;
 const MIN_EQ_HEIGHT_CALC_OPEN = 40;
@@ -237,6 +238,19 @@ style.textContent = `
     font: 600 20px/27px "Open Sans", sans-serif;
   }
   #better-uplearn-settings .bu-field { display: flex; flex-direction: column; gap: 8px; }
+  #better-uplearn-settings .bu-toggle {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+  #better-uplearn-settings .bu-toggle input {
+    flex: 0 0 20px;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border-radius: 4px;
+    accent-color: rgb(30, 158, 174);
+  }
   #better-uplearn-settings .bu-inline { display: flex; gap: 8px; align-items: center; }
   #better-uplearn-settings .bu-inline input { flex: 1; min-width: 0; }
   #better-uplearn-settings .bu-inline #bu-tb-size,
@@ -411,6 +425,17 @@ function getCalcBottomMargin() {
     }
 }
 
+function getThreeFingerResizeEnabled() {
+    try {
+        return localStorage.getItem(THREE_FINGER_RESIZE_KEY) === "true";
+    } catch (error) {
+        console.error("Better UpLearn: couldn't read resize gesture setting.", error);
+        return false;
+    }
+}
+
+let threeFingerResizeEnabled = getThreeFingerResizeEnabled();
+
 function getEqHeight() {
     return getStoredPanelHeight(EQ_HEIGHT_KEY, DEFAULT_EQ_HEIGHT);
 }
@@ -534,6 +559,68 @@ function setAdjustPanels(enabled) {
     }
 }
 
+let threeFingerTap = null;
+
+document.addEventListener("touchstart", (event) => {
+    if (!threeFingerResizeEnabled || settings.open ||
+        (!calc.classList.contains("open") && !eq.classList.contains("open"))) return;
+
+    if (threeFingerTap) {
+        if (event.touches.length > 3) threeFingerTap.cancelled = true;
+        if (event.cancelable) event.preventDefault();
+        event.stopPropagation();
+        return;
+    }
+    if (event.touches.length !== 3) return;
+
+    if (event.cancelable) event.preventDefault();
+    event.stopPropagation();
+    const points = new Map();
+    for (const touch of event.touches) {
+        points.set(touch.identifier, { x: touch.clientX, y: touch.clientY });
+    }
+    threeFingerTap = {
+        identifiers: new Set(points.keys()),
+        points: points,
+        ended: new Set(),
+        startedAt: performance.now(),
+        cancelled: false,
+    };
+}, { capture: true, passive: false });
+
+document.addEventListener("touchmove", (event) => {
+    if (!threeFingerTap) return;
+    if (event.cancelable) event.preventDefault();
+    event.stopPropagation();
+    for (const touch of event.changedTouches) {
+        const start = threeFingerTap.points.get(touch.identifier);
+        if (start && Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 18) {
+            threeFingerTap.cancelled = true;
+        }
+    }
+}, { capture: true, passive: false });
+
+document.addEventListener("touchend", (event) => {
+    if (!threeFingerTap) return;
+    if (event.cancelable) event.preventDefault();
+    event.stopPropagation();
+    for (const touch of event.changedTouches) {
+        if (threeFingerTap.identifiers.has(touch.identifier)) {
+            threeFingerTap.ended.add(touch.identifier);
+        }
+    }
+    if (threeFingerTap.ended.size === threeFingerTap.identifiers.size) {
+        const isTap = !threeFingerTap.cancelled &&
+            performance.now() - threeFingerTap.startedAt <= 800;
+        threeFingerTap = null;
+        if (isTap) setAdjustPanels(!adjustPanels);
+    }
+}, { capture: true, passive: false });
+
+document.addEventListener("touchcancel", () => {
+    threeFingerTap = null;
+}, { capture: true, passive: false });
+
 function syncAdjustSizeButton() {
     const tools = document.querySelector('[data-testid="quiz-tools"]');
     if (!tools) return;
@@ -542,6 +629,10 @@ function syncAdjustSizeButton() {
     const hasOpenPanel = calc.classList.contains("open") || eq.classList.contains("open");
     if (!hasOpenPanel) {
         if (adjustPanels) setAdjustPanels(false);
+        if (button) button.remove();
+        return;
+    }
+    if (threeFingerResizeEnabled) {
         if (button) button.remove();
         return;
     }
@@ -561,6 +652,8 @@ function syncAdjustSizeButton() {
     // if (label) label.textContent = adjustPanels ? "Stop resizing" : "Resize";
     if (label) label.textContent = "Resize";
     button.setAttribute("aria-pressed", String(adjustPanels));
+    const equationButton = tools.querySelector("[data-eq-btn]");
+    if (equationButton) equationButton.insertAdjacentElement("afterend", button);
     const settingsButton = tools.querySelector("[data-settings-btn]");
     if (settingsButton) tools.appendChild(settingsButton);
 }
@@ -723,6 +816,10 @@ settings.innerHTML = `
         <button type="button" class="bu-secondary" id="bu-calc-bottom-margin-reset"><span>Reset</span></button>
       </div>
     </div>
+    <div class="bu-field bu-toggle">
+      <label for="bu-three-finger-resize">Use three-finger tap to toggle resizing</label>
+      <input id="bu-three-finger-resize" type="checkbox">
+    </div>
     <p id="bu-eq-note"></p>
     <div class="bu-row">
       <button type="button" class="bu-secondary" id="bu-settings-close"><span>Close</span></button>
@@ -734,6 +831,7 @@ document.body.appendChild(settings);
 const eqInput = settings.querySelector("#bu-eq-url");
 const tbInput = settings.querySelector("#bu-tb-size");
 const calcBottomMarginInput = settings.querySelector("#bu-calc-bottom-margin");
+const threeFingerResizeInput = settings.querySelector("#bu-three-finger-resize");
 const eqNote = settings.querySelector("#bu-eq-note");
 
 function setNote(text) { eqNote.textContent = text; }
@@ -743,6 +841,7 @@ function setSettings(open) {
         eqInput.value = getEqUrl();
         tbInput.value = getToolbarSize();
         calcBottomMarginInput.value = getCalcBottomMargin();
+        threeFingerResizeInput.checked = threeFingerResizeEnabled;
         setNote("");
         if (!settings.open) settings.showModal();
         settings.focus({ preventScroll: true });
@@ -775,14 +874,18 @@ function saveSettings() {
         localStorage.setItem(EQ_KEY, url);
         localStorage.setItem(TB_KEY, String(size));
         localStorage.setItem(CALC_BOTTOM_MARGIN_KEY, String(margin));
+        localStorage.setItem(THREE_FINGER_RESIZE_KEY, String(threeFingerResizeInput.checked));
     } catch {
         setNote("Couldn't save to browser storage.");
         return;
     }
     eqInput.value = url;
+    threeFingerResizeEnabled = threeFingerResizeInput.checked;
     applyEq();
     applyPanelHeights();
+    syncAdjustSizeButton();
     setNote(isPdf(url) ? "Saved." : "Saved. Toolbar size only applies to PDFs.");
+    setSettings(false)
 }
 
 function resetEqUrl() {
@@ -822,7 +925,8 @@ settings.addEventListener("wheel", (e) => e.preventDefault(), { passive: false }
         e.stopPropagation();
         if (type === "keydown" && e.key === "Enter" &&
             (e.target === eqInput || e.target === tbInput ||
-             e.target === calcBottomMarginInput)) saveSettings();
+             e.target === calcBottomMarginInput ||
+             e.target === threeFingerResizeInput)) saveSettings();
     });
 });
 
@@ -880,7 +984,6 @@ function patch() {
                 b.style.marginLeft = "0.5rem";
                 tools.appendChild(b);
             }
-            syncAdjustSizeButton();
             if (!tools.querySelector("[data-settings-btn]")) {
                 const b = src.cloneNode(true);
                 b.setAttribute("data-settings-btn", "");
@@ -903,6 +1006,7 @@ function patch() {
                 b.style.marginLeft = "0.5rem";
                 tools.appendChild(b);
             }
+            syncAdjustSizeButton();
         }
     }
 
