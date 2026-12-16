@@ -4,21 +4,52 @@ const PDF_VIEWER_PARAMS = "#toolbar=0&navpanes=0&view=FitW";
 const EQ_KEY = "better-uplearn-eq-url";
 const TB_KEY = "better-uplearn-pdf-toolbar";
 const CALC_HEIGHT_KEY = "better-uplearn-calculator-height";
+const CALC_BOTTOM_MARGIN_KEY = "better-uplearn-calculator-bottom-margin";
 const EQ_HEIGHT_KEY = "better-uplearn-equation-sheet-height";
+const EQ_HEIGHT_CALC_OPEN_KEY = "better-uplearn-equation-sheet-height-calc-open";
 const DEFAULT_TOOLBAR = 64;
 const MAX_TOOLBAR = 300;
 const DEFAULT_CALC_HEIGHT = 380;
+const DEFAULT_CALC_BOTTOM_MARGIN = 0;
+const MAX_CALC_BOTTOM_MARGIN = 1000;
 const DEFAULT_EQ_HEIGHT = 480;
-const MIN_PANEL_HEIGHT = 100;
+const DEFAULT_EQ_HEIGHT_CALC_OPEN = 100;
+const MIN_PANEL_HEIGHT = 266;
 const MAX_PANEL_HEIGHT = 1000;
+const MIN_EQ_HEIGHT_CALC_OPEN = 40;
+const MOBILE_QUERY = "(hover: none) and (pointer: coarse)";
+const CALC_OPEN_SESSION_KEY = "better-uplearn-calculator-open";
+const EQ_OPEN_SESSION_KEY = "better-uplearn-equation-sheet-open";
 let scheduled = false;
+
+function getRememberedOpenState(key) {
+    try {
+        return sessionStorage.getItem(key) === "true";
+    } catch (error) {
+        console.error("Better UpLearn: couldn't read panel state.", error);
+        return false;
+    }
+}
+
+function rememberOpenState(key, open) {
+    try {
+        sessionStorage.setItem(key, String(open));
+    } catch (error) {
+        console.error("Better UpLearn: couldn't save panel state.", error);
+    }
+}
+
+let calcOpenRequested = getRememberedOpenState(CALC_OPEN_SESSION_KEY);
+let eqOpenRequested = getRememberedOpenState(EQ_OPEN_SESSION_KEY);
 
 const style = document.createElement("style");
 style.textContent = `
   :root {
     --border-colour-better-uplearn: #C6EFF4;
     --bu-calculator-height: 380px;
+    --bu-calculator-bottom-margin: 0px;
     --bu-equation-sheet-height: 480px;
+    --bu-equation-sheet-height-calc-open: 100px;
   }
   html { overflow-anchor: none; }
 
@@ -52,22 +83,23 @@ style.textContent = `
     right: 0;
     bottom: 0;
     height: var(--bu-equation-sheet-height, 480px);
-    display: none;
+    display: flex;
     flex-direction: column;
-    border-top: 1px solid var(--border-colour-better-uplearn);
+    border-top: 2px solid var(--border-colour-better-uplearn);
     background: #1b1b1b;
     z-index: 1000;
     overflow: hidden !important;
-    overscroll-behavior: contain;
-    touch-action: none;
+    transform: translateY(calc(100% + 100vh + var(--bu-calculator-height, 380px) + var(--bu-calculator-bottom-margin, 0px)));
+    pointer-events: none;
   }
-  #persistent-eq.open { display: flex; }
+  #persistent-eq.open {
+    transform: translateY(0);
+    pointer-events: auto;
+  }
   #persistent-eq iframe {
     flex: 1;
     width: 100%;
     border: 0;
-    overscroll-behavior: contain;
-    touch-action: none;
   }
   /* only PDFs have a viewer toolbar to push out of view */
   #persistent-eq.is-pdf iframe {
@@ -77,32 +109,63 @@ style.textContent = `
 
   /* calculator open: sheet sits above it and is shorter */
   body.calc-open #persistent-eq {
-    bottom: var(--bu-calculator-height, 380px);
-    height: 100px;
+    bottom: calc(var(--bu-calculator-height, 380px) + var(--bu-calculator-bottom-margin, 0px));
+    height: var(--bu-equation-sheet-height-calc-open, 100px);
   }
 
   #persistent-calc {
     position: fixed;
     left: 0;
     right: 0;
-    bottom: 0;
+    bottom: var(--bu-calculator-bottom-margin, 0px);
     width: 100%;
     height: var(--bu-calculator-height, 380px);
     display: none;
     flex-direction: column;
-    border-top: 1px solid var(--border-colour-better-uplearn);
+    border-top: 2px solid var(--border-colour-better-uplearn);
     background: #1b1b1b;
     z-index: 1000;
-    overscroll-behavior: contain;
-    touch-action: none;
+    overflow-y: scroll;
+    overscroll-behavior-y: none;
+    -webkit-overflow-scrolling: touch;
   }
   #persistent-calc.open { display: flex; }
+  body.panels-unavailable #persistent-calc.open,
+  body.panels-unavailable #persistent-eq.open {
+    transform: translateY(calc(100% + 100vh + var(--bu-calculator-height, 380px) + var(--bu-calculator-bottom-margin, 0px)));
+    pointer-events: none;
+  }
+
   #persistent-calc iframe {
     flex: 1;
     width: 100%;
     border: 0;
-    overscroll-behavior: contain;
+  }
+  body.adjust-panels #persistent-calc,
+  body.adjust-panels #persistent-eq {
+    cursor: ns-resize;
     touch-action: none;
+    user-select: none;
+  }
+  body.adjust-panels #persistent-calc iframe,
+  body.adjust-panels #persistent-eq iframe {
+    pointer-events: none !important;
+  }
+  .panel-adjust-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 1002;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.55);
+    color: #fff;
+    font: 600 16px sans-serif;
+    pointer-events: none;
+  }
+  body.adjust-panels #persistent-calc.open .panel-adjust-overlay,
+  body.adjust-panels #persistent-eq.open .panel-adjust-overlay {
+    display: flex;
   }
   #calc-close, #eq-close {
     display: none;
@@ -120,10 +183,6 @@ style.textContent = `
   body:not(:has([data-testid="quiz-tools"])) #calc-close,
   body:not(:has([data-testid="quiz-tools"])) #eq-close { display: block; }
 
-  body.calc-open, body.eq-open { padding-bottom: 400px; }
-  body.calc-open.eq-open { padding-bottom: 700px; }
-
-
   @media (orientation: landscape) {
     #persistent-calc {
       left: 0;
@@ -131,6 +190,7 @@ style.textContent = `
       width: 50%;
       height: var(--bu-calculator-height, 380px);
     }
+
     #persistent-eq,
     body.calc-open #persistent-eq {
       left: 50%;
@@ -140,9 +200,13 @@ style.textContent = `
       height: var(--bu-equation-sheet-height, 480px);
     }
 
-    /* only one stack of height needed now, whether one or both are open */
-    body.calc-open, body.eq-open,
-    body.calc-open.eq-open { padding-bottom: 400px; }
+  }
+
+  @media (hover: none) and (pointer: coarse) {
+    body.calc-open #persistent-calc { pointer-events: none; }
+    body.calc-open #persistent-calc iframe,
+    body.calc-open #persistent-calc #calc-close { pointer-events: auto; }
+    body.calc-open.adjust-panels #persistent-calc { pointer-events: auto; }
   }
 
   /* settings menu (styled to match the site's own dialogs) */
@@ -176,8 +240,7 @@ style.textContent = `
   #better-uplearn-settings .bu-inline { display: flex; gap: 8px; align-items: center; }
   #better-uplearn-settings .bu-inline input { flex: 1; min-width: 0; }
   #better-uplearn-settings .bu-inline #bu-tb-size,
-  #better-uplearn-settings .bu-inline #bu-calc-height,
-  #better-uplearn-settings .bu-inline #bu-eq-height { flex: 0 1 120px; }
+  #better-uplearn-settings .bu-inline #bu-calc-bottom-margin { flex: 0 1 120px; }
   #better-uplearn-settings label { font-weight: 600; }
   #better-uplearn-settings input {
     width: 100%;
@@ -224,6 +287,44 @@ style.textContent = `
     color: rgb(251, 251, 254);
     box-shadow: inset 0 0 0 1px rgba(251, 251, 254, 0.3);
   }
+
+  footer {
+    display: none !important;
+  }
+
+  h4[variant="title"] {
+    margin: 0;
+    padding: 0;
+  }
+
+  nav > span > a, nav > span > span {
+    font-size: 0.45rem;
+  }
+
+  nav > svg {
+    height: 5px;
+    width: 5px;
+    margin: 0px 2px !important;
+    margin-left: 2px !important;
+  }
+
+  div[data-testid="quiz-tools"] {
+    gap: 0;
+    margin: 0;
+  }
+
+  div[data-testid="quiz-tools"] > span {
+    margin-right: 0.5rem;
+  }
+
+  div[data-testid="quiz"] > div {
+    margin: 0;    
+  }
+
+  div[role="menu"] > span {
+    margin-left: 1rem;
+  }
+
 `;
 document.head.appendChild(style);
 
@@ -285,11 +386,11 @@ function getToolbarSize() {
     }
 }
 
-function getStoredPanelHeight(key, defaultHeight) {
+function getStoredPanelHeight(key, defaultHeight, minHeight = MIN_PANEL_HEIGHT) {
     try {
         const n = Number(localStorage.getItem(key));
         return Number.isInteger(n) &&
-            n >= MIN_PANEL_HEIGHT && n <= MAX_PANEL_HEIGHT ? n : defaultHeight;
+            n >= minHeight && n <= MAX_PANEL_HEIGHT ? n : defaultHeight;
     } catch {
         return defaultHeight;
     }
@@ -299,14 +400,38 @@ function getCalcHeight() {
     return getStoredPanelHeight(CALC_HEIGHT_KEY, DEFAULT_CALC_HEIGHT);
 }
 
+function getCalcBottomMargin() {
+    try {
+        const n = Number(localStorage.getItem(CALC_BOTTOM_MARGIN_KEY));
+        return Number.isInteger(n) && n >= 0 && n <= MAX_CALC_BOTTOM_MARGIN
+            ? n
+            : DEFAULT_CALC_BOTTOM_MARGIN;
+    } catch {
+        return DEFAULT_CALC_BOTTOM_MARGIN;
+    }
+}
+
 function getEqHeight() {
     return getStoredPanelHeight(EQ_HEIGHT_KEY, DEFAULT_EQ_HEIGHT);
+}
+
+function getEqHeightCalcOpen() {
+    return getStoredPanelHeight(
+        EQ_HEIGHT_CALC_OPEN_KEY,
+        DEFAULT_EQ_HEIGHT_CALC_OPEN,
+        MIN_EQ_HEIGHT_CALC_OPEN
+    );
 }
 
 function applyPanelHeights() {
     const root = document.documentElement;
     root.style.setProperty("--bu-calculator-height", getCalcHeight() + "px");
+    root.style.setProperty("--bu-calculator-bottom-margin", getCalcBottomMargin() + "px");
     root.style.setProperty("--bu-equation-sheet-height", getEqHeight() + "px");
+    root.style.setProperty(
+        "--bu-equation-sheet-height-calc-open",
+        getEqHeightCalcOpen() + "px"
+    );
 }
 
 function normaliseUrl(raw) {
@@ -340,177 +465,239 @@ function eqSrc(url) {
 }
 
 
-
-
 // ---------- panels ----------
 
 const calc = document.createElement("div");
 calc.id = "persistent-calc";
-calc.innerHTML = '<button id="calc-close" type="button" style="z-index:1001;">✕ Close</button>';
+calc.innerHTML = '<button id="calc-close" type="button">✕ Close</button>' +
+    '<div class="panel-adjust-overlay" aria-hidden="true">Drag to Resize</div>';
 document.body.appendChild(calc);
 
 const eq = document.createElement("div");
 eq.id = "persistent-eq";
-eq.innerHTML = '<button id="eq-close" type="button" style="z-index:1001;">✕ Close</button>';
+eq.innerHTML = '<button id="eq-close" type="button">✕ Close</button>' +
+    '<div class="panel-adjust-overlay" aria-hidden="true">Drag to Resize</div>';
 document.body.appendChild(eq);
 
-function stopPanelTouchScroll(e) {
-    e.preventDefault();
-}
 
-function guardPanelTouchScroll(panel) {
-    panel.addEventListener("touchmove", stopPanelTouchScroll, {
-        capture: true,
-        passive: false,
-    });
-    const iframe = panel.querySelector("iframe");
-    if (iframe) {
-        iframe.addEventListener("touchmove", stopPanelTouchScroll, {
-            capture: true,
-            passive: false,
-        });
-    }
-}
-
-guardPanelTouchScroll(calc);
-guardPanelTouchScroll(eq);
-
-let lastDetectedTouchStart = null;
-let pageTouchScrollAllowed = false;
-let scrollAllowTimer = null;
-let lastAllowedPageScroll = {
-    x: window.scrollX,
-    y: window.scrollY,
-};
-
-function restoreLastAllowedPageScroll() {
-    if (window.scrollX === lastAllowedPageScroll.x &&
-        window.scrollY === lastAllowedPageScroll.y) return;
-    window.scrollTo(lastAllowedPageScroll.x, lastAllowedPageScroll.y);
-}
-
-function detectTouchStart(e) {
-    if (e.pointerType && e.pointerType !== "touch") return;
-    const target = e.target;
-    const source = calc.contains(target)
-        ? "calculator"
-        : eq.contains(target)
-            ? "equation sheet"
-            : "main page";
-    const now = performance.now();
-    if (lastDetectedTouchStart &&
-        lastDetectedTouchStart.source === source &&
-        now - lastDetectedTouchStart.time < 50) return;
-    lastDetectedTouchStart = { source, time: now };
-    pageTouchScrollAllowed = source === "main page";
-    if (pageTouchScrollAllowed) {
-        lastAllowedPageScroll = { x: window.scrollX, y: window.scrollY };
-    }
-    console.info("[Better UpLearn] touch started on", source, target);
-}
-
-function expirePageTouchScroll() {
-    clearTimeout(scrollAllowTimer);
-    scrollAllowTimer = setTimeout(() => {
-        pageTouchScrollAllowed = false;
-    }, 250);
-}
-
-window.addEventListener("pointerdown", detectTouchStart, {
-    capture: true,
-    passive: true,
-});
-window.addEventListener("touchstart", detectTouchStart, {
-    capture: true,
-    passive: true,
-});
-window.addEventListener("touchend", () => {
-    if (pageTouchScrollAllowed) expirePageTouchScroll();
-}, { capture: true, passive: true });
-window.addEventListener("touchcancel", () => {
-    if (pageTouchScrollAllowed) expirePageTouchScroll();
-}, { capture: true, passive: true });
-window.addEventListener("wheel", () => {
-    pageTouchScrollAllowed = true;
-    lastAllowedPageScroll = { x: window.scrollX, y: window.scrollY };
-    requestAnimationFrame(() => {
-        pageTouchScrollAllowed = false;
-    });
-}, { capture: true, passive: true });
-
-window.addEventListener("scroll", () => {
-    if (pageTouchScrollAllowed) {
-        lastAllowedPageScroll = { x: window.scrollX, y: window.scrollY };
-        expirePageTouchScroll();
-    } else {
-        restoreLastAllowedPageScroll();
-    }
-}, { passive: true });
-
-function preservePageScroll() {
-    const position = { x: window.scrollX, y: window.scrollY };
-    requestAnimationFrame(() => window.scrollTo(position.x, position.y));
-}
-
-
-function releaseEq() {
-    const f = eq.querySelector("iframe");
-    if (!f) return;
-    f.style.pointerEvents = "none";
-    setTimeout(() => { f.style.pointerEvents = ""; }, 60);
-}
-
-// releasing anywhere outside the sheet ends the drag inside it
-["mouseup", "pointerup", "pointercancel", "touchend", "touchcancel"].forEach((type) => {
-    document.addEventListener(type, (e) => {
-        if (!eq.contains(e.target)) releaseEq();
-    }, true);
-});
-
-// leaving the sheet mid-drag also ends it
-eq.addEventListener("mouseleave", releaseEq);
-eq.addEventListener("pointerleave", releaseEq);
 
 function applyEq() {
     const url = getEqUrl();
     eq.classList.toggle("is-pdf", isPdf(url));
     eq.style.setProperty("--bu-pdf-toolbar", getToolbarSize() + "px");
     const f = eq.querySelector("iframe");
-    if (f) f.src = eqSrc(url);
+    const src = eqSrc(url);
+    if (f && f.src !== src) f.src = src;
 }
 applyEq();
 applyPanelHeights();
 
 function setCalc(open) {
-    if (open) preservePageScroll();
     if (open && !calc.querySelector("iframe")) {
         const f = document.createElement("iframe");
         f.src = "https://www.desmos.com/scientific";
         f.title = "Scientific Calculator";
         calc.appendChild(f);
-        guardPanelTouchScroll(calc);
     }
     calc.classList.toggle("open", open);
     document.body.classList.toggle("calc-open", open);
+    calcOpenRequested = open;
+    rememberOpenState(CALC_OPEN_SESSION_KEY, open);
+    syncAdjustSizeButton();
 }
+
+
 function setEq(open) {
-    if (open) preservePageScroll();
     if (open && !eq.querySelector("iframe")) {
         const f = document.createElement("iframe");
         f.src = eqSrc(getEqUrl());
         f.title = "Equation sheet";
         eq.appendChild(f);
-        guardPanelTouchScroll(eq);
     }
     eq.classList.toggle("open", open);
     document.body.classList.toggle("eq-open", open);
+    eqOpenRequested = open;
+    rememberOpenState(EQ_OPEN_SESSION_KEY, open);
+    syncAdjustSizeButton();
 }
+
+let adjustPanels = false;
+
+function setAdjustPanels(enabled) {
+    adjustPanels = enabled;
+    document.body.classList.toggle("adjust-panels", enabled);
+    const button = document.querySelector("[data-adjust-size-btn]");
+    if (button) {
+        const label = button.querySelector("span");
+        if (label) label.textContent = enabled ? "Stop resizing" : "Adjust size";
+        button.setAttribute("aria-pressed", String(enabled));
+    }
+}
+
+function syncAdjustSizeButton() {
+    const tools = document.querySelector('[data-testid="quiz-tools"]');
+    if (!tools) return;
+
+    let button = tools.querySelector("[data-adjust-size-btn]");
+    const hasOpenPanel = calc.classList.contains("open") || eq.classList.contains("open");
+    if (!hasOpenPanel) {
+        if (adjustPanels) setAdjustPanels(false);
+        if (button) button.remove();
+        return;
+    }
+
+    if (!button) {
+        const source = tools.querySelector("button");
+        if (!source) return;
+        button = source.cloneNode(true);
+        button.setAttribute("data-adjust-size-btn", "");
+        const oldSvg = button.querySelector("svg");
+        if (oldSvg) oldSvg.remove();
+        button.style.marginLeft = "0.5rem";
+        tools.appendChild(button);
+    }
+
+    const label = button.querySelector("span");
+    // if (label) label.textContent = adjustPanels ? "Stop resizing" : "Resize";
+    if (label) label.textContent = "Resize";
+    button.setAttribute("aria-pressed", String(adjustPanels));
+    const settingsButton = tools.querySelector("[data-settings-btn]");
+    if (settingsButton) tools.appendChild(settingsButton);
+}
+
+function updateMobileFullscreenButton() {
+    const button = document.querySelector("[data-mobile-fullscreen-btn]");
+    if (!button) return;
+
+    const isFullscreen = document.fullscreenElement === document.documentElement;
+    const text = isFullscreen ? "Exit fullscreen" : "Fullscreen";
+    const label = button.querySelector("span");
+    if (label) label.textContent = text;
+    button.setAttribute("aria-label", text);
+    button.setAttribute("aria-pressed", String(isFullscreen));
+}
+
+function syncMobileFullscreenButton(menuItems, source) {
+    let button = menuItems.querySelector("[data-mobile-fullscreen-btn]");
+    if (!window.matchMedia(MOBILE_QUERY).matches) {
+        if (button) button.remove();
+        return;
+    }
+
+    if (!button) {
+        if (!source) return;
+        button = document.createElement("button");
+        button.setAttribute("class", source.getAttribute("class") || "");
+        button.setAttribute("data-mobile-fullscreen-btn", "");
+        button.setAttribute("type", "button");
+        button.setAttribute("role", "menuitem");
+        button.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" ' +
+            'aria-hidden="true" focusable="false"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" ' +
+            'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" ' +
+            'stroke-linejoin="round"></path></svg>';
+    }
+    if (source.parentNode) source.parentNode.insertBefore(button, source);
+    updateMobileFullscreenButton();
+}
+
+async function togglePageFullscreen() {
+    const root = document.documentElement;
+    try {
+        if (document.fullscreenElement === root) {
+            if (typeof document.exitFullscreen !== "function") {
+                throw new Error("Fullscreen exit is not supported by this browser.");
+            }
+            await document.exitFullscreen();
+        } else {
+            if (typeof root.requestFullscreen !== "function") {
+                throw new Error("Fullscreen is not supported by this browser.");
+            }
+            await root.requestFullscreen({ navigationUI: "hide" });
+        }
+    } catch (error) {
+        console.error("Better UpLearn: couldn't toggle page fullscreen.", error);
+    }
+    updateMobileFullscreenButton();
+}
+
+function savePanelHeight(key, height) {
+    try {
+        localStorage.setItem(key, String(height));
+    } catch (error) {
+        console.error("Better UpLearn: couldn't save resized panel height.", error);
+    }
+}
+
+function getEqResizeSettings() {
+    const usesCalcOpenHeight = document.body.classList.contains("calc-open") &&
+        !window.matchMedia("(orientation: landscape)").matches;
+    return usesCalcOpenHeight
+        ? {
+            key: EQ_HEIGHT_CALC_OPEN_KEY,
+            cssVariable: "--bu-equation-sheet-height-calc-open",
+            minHeight: MIN_EQ_HEIGHT_CALC_OPEN,
+        }
+        : {
+            key: EQ_HEIGHT_KEY,
+            cssVariable: "--bu-equation-sheet-height",
+            minHeight: MIN_PANEL_HEIGHT,
+        };
+}
+
+function enablePanelResizing(panel, getSettings) {
+    panel.addEventListener("pointerdown", (event) => {
+        if (!adjustPanels || event.button !== 0 ||
+            (event.target instanceof Element && event.target.closest("button"))) return;
+
+        event.preventDefault();
+        event.stopPropagation();
+        const { key, cssVariable, minHeight } = getSettings();
+        const startY = event.clientY;
+        const startHeight = panel.getBoundingClientRect().height;
+        let finished = false;
+
+        const resize = (moveEvent) => {
+            if (moveEvent.pointerId !== event.pointerId) return;
+            const height = Math.min(MAX_PANEL_HEIGHT, Math.max(
+                minHeight,
+                Math.round(startHeight + startY - moveEvent.clientY)
+            ));
+            document.documentElement.style.setProperty(cssVariable, height + "px");
+        };
+        const finish = (endEvent) => {
+            if (finished || endEvent.pointerId !== event.pointerId) return;
+            finished = true;
+            panel.removeEventListener("pointermove", resize);
+            panel.removeEventListener("pointerup", finish);
+            panel.removeEventListener("pointercancel", finish);
+            panel.removeEventListener("lostpointercapture", finish);
+            if (panel.hasPointerCapture(event.pointerId)) {
+                panel.releasePointerCapture(event.pointerId);
+            }
+            savePanelHeight(key, Math.round(panel.getBoundingClientRect().height));
+        };
+
+        panel.setPointerCapture(event.pointerId);
+        panel.addEventListener("pointermove", resize);
+        panel.addEventListener("pointerup", finish);
+        panel.addEventListener("pointercancel", finish);
+        panel.addEventListener("lostpointercapture", finish);
+    });
+}
+
+enablePanelResizing(calc, () => ({
+    key: CALC_HEIGHT_KEY,
+    cssVariable: "--bu-calculator-height",
+    minHeight: MIN_PANEL_HEIGHT,
+}));
+enablePanelResizing(eq, getEqResizeSettings);
 
 
 // ---------- settings menu ----------
 
 const settings = document.createElement("dialog");
 settings.id = "better-uplearn-settings";
+settings.setAttribute("tabindex", "-1");
 settings.setAttribute("aria-labelledby", "bu-settings-title");
 settings.innerHTML = `
   <div class="bu-card">
@@ -530,17 +717,10 @@ settings.innerHTML = `
       </div>
     </div>
     <div class="bu-field">
-      <label for="bu-calc-height">Calculator height (px)</label>
+      <label for="bu-calc-bottom-margin">Calculator bottom margin (px)</label>
       <div class="bu-inline">
-        <input id="bu-calc-height" type="number" min="100" max="1000" step="1" inputmode="numeric" autocomplete="off">
-        <button type="button" class="bu-secondary" id="bu-calc-height-reset"><span>Reset</span></button>
-      </div>
-    </div>
-    <div class="bu-field">
-      <label for="bu-eq-height">Equation sheet height (px)</label>
-      <div class="bu-inline">
-        <input id="bu-eq-height" type="number" min="100" max="1000" step="1" inputmode="numeric" autocomplete="off">
-        <button type="button" class="bu-secondary" id="bu-eq-height-reset"><span>Reset</span></button>
+        <input id="bu-calc-bottom-margin" type="number" min="0" max="1000" step="1" inputmode="numeric" autocomplete="off">
+        <button type="button" class="bu-secondary" id="bu-calc-bottom-margin-reset"><span>Reset</span></button>
       </div>
     </div>
     <p id="bu-eq-note"></p>
@@ -553,8 +733,7 @@ document.body.appendChild(settings);
 
 const eqInput = settings.querySelector("#bu-eq-url");
 const tbInput = settings.querySelector("#bu-tb-size");
-const calcHeightInput = settings.querySelector("#bu-calc-height");
-const eqHeightInput = settings.querySelector("#bu-eq-height");
+const calcBottomMarginInput = settings.querySelector("#bu-calc-bottom-margin");
 const eqNote = settings.querySelector("#bu-eq-note");
 
 function setNote(text) { eqNote.textContent = text; }
@@ -563,11 +742,10 @@ function setSettings(open) {
     if (open) {
         eqInput.value = getEqUrl();
         tbInput.value = getToolbarSize();
-        calcHeightInput.value = getCalcHeight();
-        eqHeightInput.value = getEqHeight();
+        calcBottomMarginInput.value = getCalcBottomMargin();
         setNote("");
         if (!settings.open) settings.showModal();
-        eqInput.focus({ preventScroll: true });
+        settings.focus({ preventScroll: true });
     } else if (settings.open) {
         settings.close();
     }
@@ -584,29 +762,19 @@ function saveSettings() {
         return;
     }
 
-    const calcRaw = calcHeightInput.value.trim();
-    const calcHeight = Number(calcRaw);
-    if (calcRaw === "" || !Number.isInteger(calcHeight) ||
-        calcHeight < MIN_PANEL_HEIGHT || calcHeight > MAX_PANEL_HEIGHT) {
-        setNote("Calculator height must be a whole number from " +
-            MIN_PANEL_HEIGHT + " to " + MAX_PANEL_HEIGHT + ".");
-        return;
-    }
-
-    const eqRaw = eqHeightInput.value.trim();
-    const eqHeight = Number(eqRaw);
-    if (eqRaw === "" || !Number.isInteger(eqHeight) ||
-        eqHeight < MIN_PANEL_HEIGHT || eqHeight > MAX_PANEL_HEIGHT) {
-        setNote("Equation sheet height must be a whole number from " +
-            MIN_PANEL_HEIGHT + " to " + MAX_PANEL_HEIGHT + ".");
+    const marginRaw = calcBottomMarginInput.value.trim();
+    const margin = Number(marginRaw);
+    if (marginRaw === "" || !Number.isInteger(margin) ||
+        margin < 0 || margin > MAX_CALC_BOTTOM_MARGIN) {
+        setNote("Calculator bottom margin must be a whole number from 0 to " +
+            MAX_CALC_BOTTOM_MARGIN + ".");
         return;
     }
 
     try {
         localStorage.setItem(EQ_KEY, url);
         localStorage.setItem(TB_KEY, String(size));
-        localStorage.setItem(CALC_HEIGHT_KEY, String(calcHeight));
-        localStorage.setItem(EQ_HEIGHT_KEY, String(eqHeight));
+        localStorage.setItem(CALC_BOTTOM_MARGIN_KEY, String(margin));
     } catch {
         setNote("Couldn't save to browser storage.");
         return;
@@ -631,25 +799,17 @@ function resetToolbar() {
     setNote("Toolbar size reset to default.");
 }
 
-function resetCalcHeight() {
-    try { localStorage.removeItem(CALC_HEIGHT_KEY); } catch {}
-    calcHeightInput.value = DEFAULT_CALC_HEIGHT;
+function resetCalcBottomMargin() {
+    try { localStorage.removeItem(CALC_BOTTOM_MARGIN_KEY); } catch {}
+    calcBottomMarginInput.value = DEFAULT_CALC_BOTTOM_MARGIN;
     applyPanelHeights();
-    setNote("Calculator height reset to default.");
-}
-
-function resetEqHeight() {
-    try { localStorage.removeItem(EQ_HEIGHT_KEY); } catch {}
-    eqHeightInput.value = DEFAULT_EQ_HEIGHT;
-    applyPanelHeights();
-    setNote("Equation sheet height reset to default.");
+    setNote("Calculator bottom margin reset to default.");
 }
 
 settings.querySelector("#bu-eq-save").addEventListener("click", saveSettings);
 settings.querySelector("#bu-eq-reset").addEventListener("click", resetEqUrl);
 settings.querySelector("#bu-tb-reset").addEventListener("click", resetToolbar);
-settings.querySelector("#bu-calc-height-reset").addEventListener("click", resetCalcHeight);
-settings.querySelector("#bu-eq-height-reset").addEventListener("click", resetEqHeight);
+settings.querySelector("#bu-calc-bottom-margin-reset").addEventListener("click", resetCalcBottomMargin);
 settings.querySelector("#bu-settings-close").addEventListener("click", () => setSettings(false));
 settings.addEventListener("mousedown", (e) => {
     if (e.target === settings) setSettings(false);
@@ -662,7 +822,7 @@ settings.addEventListener("wheel", (e) => e.preventDefault(), { passive: false }
         e.stopPropagation();
         if (type === "keydown" && e.key === "Enter" &&
             (e.target === eqInput || e.target === tbInput ||
-             e.target === calcHeightInput || e.target === eqHeightInput)) saveSettings();
+             e.target === calcBottomMarginInput)) saveSettings();
     });
 });
 
@@ -672,11 +832,20 @@ settings.addEventListener("wheel", (e) => e.preventDefault(), { passive: false }
 document.addEventListener("click", (e) => {
     if (e.target.closest("#calc-close")) { setCalc(false); return; }
     if (e.target.closest("#eq-close")) { setEq(false); return; }
+    if (e.target.closest("[data-mobile-fullscreen-btn]")) {
+        e.preventDefault();
+        e.stopPropagation();
+        togglePageFullscreen();
+        return;
+    }
     const btn = e.target.closest('[data-testid="quiz-tools"] button');
     if (!btn) return;
     e.stopPropagation();
     e.preventDefault();
     if (btn.hasAttribute("data-eq-btn")) setEq(!eq.classList.contains("open"));
+    else if (btn.hasAttribute("data-adjust-size-btn")) {
+        setAdjustPanels(!adjustPanels);
+    }
     else if (btn.hasAttribute("data-settings-btn")) setSettings(true);
     else setCalc(!calc.classList.contains("open"));
 }, true);
@@ -693,9 +862,16 @@ function schedulePatch() {
 
 function patch() {
     const tools = document.querySelector('[data-testid="quiz-tools"]');
+    const src = tools && tools.querySelector(
+        'button:not([data-eq-btn]):not([data-settings-btn]):not([data-adjust-size-btn])'
+    );
+    const hasToolbarButtons = !!src;
+    document.body.classList.toggle("panels-unavailable", !hasToolbarButtons);
+    if (!hasToolbarButtons && adjustPanels) setAdjustPanels(false);
     if (tools) {
-        const src = tools.querySelector("button");
         if (src) {
+            if (calcOpenRequested && !calc.classList.contains("open")) setCalc(true);
+            if (eqOpenRequested && !eq.classList.contains("open")) setEq(true);
             if (!tools.querySelector("[data-eq-btn]")) {
                 const b = src.cloneNode(true);
                 b.setAttribute("data-eq-btn", "");
@@ -704,16 +880,37 @@ function patch() {
                 b.style.marginLeft = "0.5rem";
                 tools.appendChild(b);
             }
+            syncAdjustSizeButton();
             if (!tools.querySelector("[data-settings-btn]")) {
                 const b = src.cloneNode(true);
                 b.setAttribute("data-settings-btn", "");
                 const label = b.querySelector("span");
-                if (label) label.textContent = "Settings";
+                if (label) label.remove()
                 const oldSvg = b.querySelector("svg");
                 if (oldSvg) oldSvg.remove();
+                const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+                icon.setAttribute("viewBox", "0 0 24 24");
+                icon.setAttribute("width", "18");
+                icon.setAttribute("height", "18");
+                icon.setAttribute("aria-hidden", "true");
+                icon.setAttribute("focusable", "false");
+                icon.innerHTML = '<circle cx="12" cy="12" r="3.5" fill="none" ' +
+                    'stroke="currentColor" stroke-width="1.8"></circle>' +
+                    '<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.4 15a1.65 1.65 0 0 0-1.51-1H2.8a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06A2 2 0 1 1 6.84 4.3l.06.06A1.65 1.65 0 0 0 8.72 4.7h.09A1.65 1.65 0 0 0 10.3 3.2V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.04 9c.27.61.88 1.01 1.55 1.01h.09a2 2 0 1 1 0 4h-.09A1.65 1.65 0 0 0 19.4 15z" ' +
+                    'fill="none" stroke="currentColor" stroke-width="1.8" ' +
+                    'stroke-linecap="round" stroke-linejoin="round"></path>';
+                b.insertBefore(icon, b.querySelector("span"));
                 b.style.marginLeft = "0.5rem";
                 tools.appendChild(b);
             }
+        }
+    }
+
+    const menuItems = document.querySelector('[role="menu"]');
+    if (menuItems) {
+        const src = menuItems.querySelector('[role="menu"] > [aria-label="menu"]');
+        if (src) {
+            syncMobileFullscreenButton(menuItems, src);
         }
     }
 
@@ -753,15 +950,18 @@ function patch() {
             });
     }
 
-    document
-        .querySelectorAll('footer')
-        .forEach((footer) => {
-        if (footer.innerHTML !== '') {
-            footer.innerHTML = '';
-        }
-        });
+    // document
+    //     .querySelectorAll('footer')
+    //     .forEach((footer) => {
+    //     if (footer.innerHTML !== '') {
+    //         footer.innerHTML = '';
+    //     }
+    //     });
 
-    if (document.fullscreenElement) document.exitFullscreen();
+    if (document.fullscreenElement &&
+        document.fullscreenElement !== document.documentElement) {
+        document.exitFullscreen();
+    }
 }
 
 new MutationObserver(schedulePatch).observe(document.documentElement, {
@@ -771,5 +971,8 @@ new MutationObserver(schedulePatch).observe(document.documentElement, {
     attributeFilter: ["rates", "data-fullscreen", "aria-valuetext"],
 });
 
-document.addEventListener("fullscreenchange", schedulePatch);
+document.addEventListener("fullscreenchange", () => {
+    updateMobileFullscreenButton();
+    schedulePatch();
+});
 patch();
