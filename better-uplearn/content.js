@@ -21,6 +21,7 @@ const MIN_EQ_HEIGHT_CALC_OPEN = 40;
 const MOBILE_QUERY = "(hover: none) and (pointer: coarse)";
 const CALC_OPEN_SESSION_KEY = "better-uplearn-calculator-open";
 const EQ_OPEN_SESSION_KEY = "better-uplearn-equation-sheet-open";
+const videoEndRampStates = new WeakMap();
 let scheduled = false;
 
 function getRememberedOpenState(key) {
@@ -42,6 +43,20 @@ function rememberOpenState(key, open) {
 
 let calcOpenRequested = getRememberedOpenState(CALC_OPEN_SESSION_KEY);
 let eqOpenRequested = getRememberedOpenState(EQ_OPEN_SESSION_KEY);
+
+const PLAYER_PROGRESS_CSS = `
+  media-time-range, media-volume-range {
+    color-scheme: light !important;
+    --media-primary-color: #DDDAD6 !important;
+    --media-time-range-buffered-color: rgb(221 218 214 / 0.45) !important;
+  }
+  media-time-range::part(progress),
+  media-time-range::part(thumb),
+  media-volume-range::part(progress),
+  media-volume-range::part(thumb) {
+    background-color: #DDDAD6 !important;
+  }
+`;
 
 const style = document.createElement("style");
 style.textContent = `
@@ -130,7 +145,27 @@ style.textContent = `
     overscroll-behavior-y: none;
     -webkit-overflow-scrolling: touch;
   }
-  #persistent-calc.open { display: flex; }
+  body.calc-open #persistent-calc.open { display: flex; }
+  #calc-bottom-margin-fill {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: none;
+    height: var(--bu-calculator-bottom-margin, 0px);
+    background: #1B1B1B;
+    z-index: 999;
+    pointer-events: none;
+  }
+  body.calc-open:not(.panels-unavailable) #calc-bottom-margin-fill {
+    display: block;
+  }
+  #better-uplearn-panel-scroll-spacer {
+    width: 100%;
+    height: 0;
+    flex: 0 0 auto;
+    pointer-events: none;
+  }
   body.panels-unavailable #persistent-calc.open,
   body.panels-unavailable #persistent-eq.open {
     transform: translateY(calc(100% + 100vh + var(--bu-calculator-height, 380px) + var(--bu-calculator-bottom-margin, 0px)));
@@ -190,6 +225,10 @@ style.textContent = `
       right: 50%;
       width: 50%;
       height: var(--bu-calculator-height, 380px);
+    }
+
+    #calc-bottom-margin-fill {
+      right: 50%;
     }
 
     #persistent-eq,
@@ -339,6 +378,7 @@ style.textContent = `
     margin-left: 1rem;
   }
 
+  ${PLAYER_PROGRESS_CSS}
 `;
 document.head.appendChild(style);
 
@@ -352,6 +392,7 @@ eqDarkStyle.textContent = `
   :root {
     --border-colour-better-uplearn: #0F464D;
   }
+  ${PLAYER_PROGRESS_CSS}
 `;
 
 function darkReaderActive() {
@@ -367,7 +408,9 @@ function darkReaderActive() {
 function syncEqDark() {
     const parent = document.head || document.documentElement;
     if (darkReaderActive()) {
-        if (!eqDarkStyle.isConnected) parent.appendChild(eqDarkStyle);
+        if (eqDarkStyle.parentNode !== parent || eqDarkStyle.nextSibling) {
+            parent.appendChild(eqDarkStyle);
+        }
     } else if (eqDarkStyle.isConnected) {
         eqDarkStyle.remove();
     }
@@ -457,6 +500,7 @@ function applyPanelHeights() {
         "--bu-equation-sheet-height-calc-open",
         getEqHeightCalcOpen() + "px"
     );
+    updatePanelScrollSpace();
 }
 
 function normaliseUrl(raw) {
@@ -498,12 +542,68 @@ calc.innerHTML = '<button id="calc-close" type="button">✕ Close</button>' +
     '<div class="panel-adjust-overlay" aria-hidden="true">Drag to Resize</div>';
 document.body.appendChild(calc);
 
+const calcBottomMarginFill = document.createElement("div");
+calcBottomMarginFill.id = "calc-bottom-margin-fill";
+calcBottomMarginFill.setAttribute("aria-hidden", "true");
+document.body.appendChild(calcBottomMarginFill);
+
 const eq = document.createElement("div");
 eq.id = "persistent-eq";
 eq.innerHTML = '<button id="eq-close" type="button">✕ Close</button>' +
     '<div class="panel-adjust-overlay" aria-hidden="true">Drag to Resize</div>';
 document.body.appendChild(eq);
 
+const panelScrollSpacer = document.createElement("div");
+panelScrollSpacer.id = "better-uplearn-panel-scroll-spacer";
+panelScrollSpacer.setAttribute("aria-hidden", "true");
+document.body.appendChild(panelScrollSpacer);
+
+function updatePanelScrollSpace() {
+    if (document.body.classList.contains("panels-unavailable")) {
+        panelScrollSpacer.style.height = "0px";
+        return;
+    }
+
+    const openPanels = [];
+    if (calc.classList.contains("open") && document.body.classList.contains("calc-open")) {
+        openPanels.push(calc);
+    }
+    if (eq.classList.contains("open") && document.body.classList.contains("eq-open")) {
+        openPanels.push(eq);
+    }
+    if (openPanels.length === 0) {
+        panelScrollSpacer.style.height = "0px";
+        return;
+    }
+
+    const top = Math.min(...openPanels.map((panel) => panel.getBoundingClientRect().top));
+    const panelClearance = Math.max(0, window.innerHeight - top);
+    const spacerHeight = panelScrollSpacer.getBoundingClientRect().height;
+    const documentBottom = Math.max(
+        document.body.scrollHeight,
+        document.documentElement.scrollHeight
+    ) - spacerHeight;
+
+    let contentBottom = 0;
+    for (const child of document.body.children) {
+        if (child === calc || child === eq || child === calcBottomMarginFill ||
+            child === panelScrollSpacer || child.id === "better-uplearn-settings") continue;
+
+        const style = getComputedStyle(child);
+        if (style.display === "none" || style.visibility === "hidden" ||
+            style.position === "fixed") continue;
+        contentBottom = Math.max(
+            contentBottom,
+            child.getBoundingClientRect().bottom + window.scrollY
+        );
+    }
+
+    const existingBottomSpace = Math.max(0, documentBottom - contentBottom);
+    panelScrollSpacer.style.height =
+        Math.max(0, Math.ceil(panelClearance - existingBottomSpace)) + "px";
+}
+
+window.addEventListener("resize", updatePanelScrollSpace);
 
 
 function applyEq() {
@@ -526,6 +626,7 @@ function setCalc(open) {
     }
     calc.classList.toggle("open", open);
     document.body.classList.toggle("calc-open", open);
+    updatePanelScrollSpace();
     calcOpenRequested = open;
     rememberOpenState(CALC_OPEN_SESSION_KEY, open);
     syncAdjustSizeButton();
@@ -541,6 +642,7 @@ function setEq(open) {
     }
     eq.classList.toggle("open", open);
     document.body.classList.toggle("eq-open", open);
+    updatePanelScrollSpace();
     eqOpenRequested = open;
     rememberOpenState(EQ_OPEN_SESSION_KEY, open);
     syncAdjustSizeButton();
@@ -756,6 +858,7 @@ function enablePanelResizing(panel, getSettings) {
                 Math.round(startHeight + startY - moveEvent.clientY)
             ));
             document.documentElement.style.setProperty(cssVariable, height + "px");
+            updatePanelScrollSpace();
         };
         const finish = (endEvent) => {
             if (finished || endEvent.pointerId !== event.pointerId) return;
@@ -964,6 +1067,87 @@ function schedulePatch() {
     });
 }
 
+function getNearEndPlaybackRate(remainingSeconds) {
+    if (remainingSeconds <= 1) return 1;
+    if (remainingSeconds <= 2) return 2;
+    if (remainingSeconds <= 3) return 3;
+    if (remainingSeconds <= 5) return 5;
+    if (remainingSeconds <= 10) return 10;
+    return null;
+}
+
+function restorePreferredVideoRate(video, state) {
+    if (state.appliedRate === null) return;
+    state.appliedRate = null;
+    if (video.playbackRate !== state.preferredRate) {
+        video.playbackRate = state.preferredRate;
+    }
+}
+
+function updateNearEndPlaybackRate(video, state) {
+    if (state.ended) return;
+
+    const duration = video.duration;
+    if (!Number.isFinite(duration) || duration <= 0) return;
+
+    const playbackRate = video.playbackRate;
+    if (state.appliedRate !== null && playbackRate !== state.appliedRate) {
+        state.preferredRate = playbackRate;
+        state.appliedRate = null;
+    } else if (state.appliedRate === null) {
+        state.preferredRate = playbackRate;
+    }
+
+    const remainingSeconds = duration - video.currentTime;
+    if (remainingSeconds > 10) {
+        restorePreferredVideoRate(video, state);
+        return;
+    }
+
+    const nearEndRate = getNearEndPlaybackRate(remainingSeconds);
+    if (nearEndRate === null) return;
+
+    // Taper only downward near the end; never speed up the user's selection.
+    const targetRate = Math.min(state.preferredRate, nearEndRate);
+    if (targetRate < video.playbackRate) {
+        state.appliedRate = targetRate;
+        video.playbackRate = targetRate;
+    }
+}
+
+function monitorVideoEndRamp(video) {
+    if (videoEndRampStates.has(video)) return;
+
+    const state = {
+        preferredRate: video.playbackRate,
+        appliedRate: null,
+        ended: false,
+    };
+    videoEndRampStates.set(video, state);
+
+    const updateRate = () => updateNearEndPlaybackRate(video, state);
+    video.addEventListener("timeupdate", updateRate);
+    video.addEventListener("ratechange", updateRate);
+    video.addEventListener("loadedmetadata", () => {
+        state.ended = false;
+        updateRate();
+    });
+    video.addEventListener("play", () => {
+        state.ended = false;
+        updateRate();
+    });
+    video.addEventListener("emptied", () => {
+        state.ended = false;
+        restorePreferredVideoRate(video, state);
+    });
+    video.addEventListener("ended", () => {
+        state.ended = true;
+        restorePreferredVideoRate(video, state);
+    });
+
+    updateRate();
+}
+
 function patch() {
     const tools = document.querySelector('[data-testid="quiz-tools"]');
     const src = tools && tools.querySelector(
@@ -971,11 +1155,18 @@ function patch() {
     );
     const hasToolbarButtons = !!src;
     document.body.classList.toggle("panels-unavailable", !hasToolbarButtons);
+    updatePanelScrollSpace();
     if (!hasToolbarButtons && adjustPanels) setAdjustPanels(false);
     if (tools) {
         if (src) {
-            if (calcOpenRequested && !calc.classList.contains("open")) setCalc(true);
-            if (eqOpenRequested && !eq.classList.contains("open")) setEq(true);
+            if (calcOpenRequested !== calc.classList.contains("open") ||
+                calcOpenRequested !== document.body.classList.contains("calc-open")) {
+                setCalc(calcOpenRequested);
+            }
+            if (eqOpenRequested !== eq.classList.contains("open") ||
+                eqOpenRequested !== document.body.classList.contains("eq-open")) {
+                setEq(eqOpenRequested);
+            }
             if (!tools.querySelector("[data-eq-btn]")) {
                 const b = src.cloneNode(true);
                 b.setAttribute("data-eq-btn", "");
@@ -1021,6 +1212,8 @@ function patch() {
     document.querySelectorAll("media-playback-rate-button").forEach((btn) => {
         if (btn.getAttribute("rates") !== RATES) btn.setAttribute("rates", RATES);
     });
+
+    document.querySelectorAll("video").forEach(monitorVideoEndRamp);
 
     document
         .querySelectorAll('[data-testid="fullscreen-wrapper"]')
